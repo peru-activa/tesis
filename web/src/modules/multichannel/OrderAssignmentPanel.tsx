@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import type { PortalOrder } from '../../../../src/domain/orders';
+import { productionListResponseSchema, productionProgressResponseSchema, type ProductionStatus } from '../../../../src/infrastructure/production-contracts';
 import { fetchAsPeruActiva, readApiResponse } from '../../lib/actor-api';
 import { AssignmentAutomationPanel } from './AssignmentAutomationPanel';
 import { WorkshopStatus } from './WorkshopStatus';
 import { OrderIcon } from './OrderIcon';
 import { processLabels } from './processLabels';
 
-type Coordination = { workshopId: string; state: string; lastError: string | null };
+type Coordination = ProductionStatus;
 type OrderDetail = { order: PortalOrder; workshopNames: Record<string, string> };
 
 export function OrderAssignmentPanel({
@@ -59,10 +60,10 @@ export function OrderAssignmentPanel({
   }, [assigned, onAssignedChange]);
   const loadCoordination = useCallback(
     async (signal?: AbortSignal) => {
-      const payload = await readApiResponse<{ coordination: Coordination[] }>(
+      const payload = productionListResponseSchema.parse(await readApiResponse<unknown>(
         await fetchAsPeruActiva(`/v1/orders/${orderId}/production-coordination`, { signal }),
-      );
-      return (payload.coordination || []).filter(Boolean);
+      ));
+      return payload.coordination.filter(item => item !== null);
     },
     [orderId],
   );
@@ -112,12 +113,12 @@ export function OrderAssignmentPanel({
     setBusy(true);
     setError('');
     try {
-      await readApiResponse(
+      productionProgressResponseSchema.parse(await readApiResponse<unknown>(
         await fetchAsPeruActiva(
           `/v1/orders/${orderId}/production-coordination/${workshopId}/progress`,
           { method: 'POST' },
         ),
-      );
+      ));
       setCoordination(await loadCoordination());
     } catch {
       setError('No se pudo confirmar el envío de la consulta de avance.');

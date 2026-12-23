@@ -1,0 +1,8 @@
+{
+  "source": "peru-activa/pas-ops/pas_PUBLIC_WHATSAPP",
+  "zod": "4.6.7",
+  "files": {
+    "production-contracts.ts": "aae04734aefa688cc0ae8083540657b6f6374e9a1828b617705b526a16cb744a",
+    "production-transport.ts": "f4b3276521241377b4edb5afa695e481c381491f69c1732802a13296fd6c270a"
+  }
+}

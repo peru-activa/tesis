@@ -20,7 +20,7 @@ it('un solo botón inicia la asignación y completar el servidor actualiza el de
     const candidate = order().recommendation.candidates[0];
     let payload: unknown = { order: current, workshopNames: { w1: 'Eduardo' } };
     if (url.endsWith('assignment-automation')) payload = { order: current, automation, candidate, alternatives: [], availability: [{ workshopId: 'w1', displayName: 'Eduardo', phone: '911111111', state: automation ? 'capacity_pending' : 'not_contacted', lastError: null }] };
-    if (url.endsWith('production-coordination')) payload = { coordination: [{ workshopId: 'w1', state: 'accepted', lastError: null }] };
+    if (url.endsWith('production-coordination')) payload = { coordination: [{ orderId: 'PED-AB123456', workshopId: 'w1', state: 'accepted', effects: [], lastError: null }] };
     return { ok: true, json: async () => payload } as Response;
   }));
   const user = userEvent.setup(); const { unmount } = render(<OrderAssignmentPanel orderId="PED-AB123456" />);
@@ -67,4 +67,18 @@ it('la demostración de distribución es de solo lectura y no consulta WhatsApp'
   expect(screen.getByText(/avances son simulados/)).toBeTruthy();
   expect(screen.queryByRole('button')).toBeNull();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('rechaza una coordinación malformada antes de mostrar la confirmación del taller', async () => {
+  const current = { ...order('assigned'), assignment: { allocations: [{ workshopId: 'w1', displayName: 'Taller', quantity: 20, assignedProcesses: ['sewing'] }] } };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const payload = url.endsWith('production-coordination')
+      ? { coordination: [{ orderId: current.id, workshopId: 'w1', state: 'accepted', effects: 'malformed', lastError: null }] }
+      : { order: current, workshopNames: { w1: 'Taller' } };
+    return { ok: true, json: async () => payload } as Response;
+  }));
+  render(<OrderAssignmentPanel orderId={current.id} />);
+  await screen.findByText('No se pudo actualizar la respuesta del taller.');
+  expect(screen.queryByText('Aceptado')).toBeNull();
 });
