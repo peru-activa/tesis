@@ -2,9 +2,15 @@ name: Deploy R6 API to AWS
 
 on:
   workflow_dispatch:
+    inputs:
+      sha:
+        description: SHA de main con CI aprobado
+        required: true
+        type: string
 
 permissions:
   contents: read
+  checks: read
 
 concurrency:
   group: tesis-r6-aws-deploy
@@ -14,8 +20,23 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      RELEASE_SHA: ${{ inputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Verify the approved main SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]]
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+          gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_SHA/check-runs?filter=latest&per_page=100" |
+            jq -e '.check_runs | any(.name == "verify" and .conclusion == "success")' >/dev/null
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -29,11 +50,11 @@ jobs:
           set -euo pipefail
           test "$(aws sts get-caller-identity --query Account --output text)" = '479494991128'
           registry='479494991128.dkr.ecr.us-east-1.amazonaws.com'
-          image="$registry/tesis-r4-api:r6-${GITHUB_SHA}"
+          image="$registry/tesis-r4-api:r6-${RELEASE_SHA}"
           aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null
-          docker buildx build --platform linux/arm64 --push --tag "$image" --file Dockerfile .
+          docker buildx build --platform linux/arm64 --push --tag "$image" --label "org.opencontainers.image.revision=$RELEASE_SHA" --file Dockerfile .
           digest="$(aws ecr describe-images --repository-name tesis-r4-api \
-            --image-ids "imageTag=r6-${GITHUB_SHA}" --query 'imageDetails[0].imageDigest' --output text)"
+            --image-ids "imageTag=r6-${RELEASE_SHA}" --query 'imageDetails[0].imageDigest' --output text)"
           test "${digest#sha256:}" != "$digest"
           echo "image=$registry/tesis-r4-api@$digest" >> "$GITHUB_OUTPUT"
       - name: Deploy exact digest on existing instance
@@ -60,7 +81,9 @@ jobs:
           aws ecr get-login-password --region us-east-1 | docker login \
             --username AWS --password-stdin 479494991128.dkr.ecr.us-east-1.amazonaws.com >/dev/null
           docker pull IMAGE_PLACEHOLDER >/dev/null
-          docker rm -f tesis-r4-api >/dev/null
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' IMAGE_PLACEHOLDER)" = 'SHA_PLACEHOLDER'
+          docker stop --time 30 tesis-r4-api >/dev/null
+          docker rm tesis-r4-api >/dev/null
           run_container() {
             docker run -d --name tesis-r4-api --restart unless-stopped \
               --network tesis-r4 -p 3100:3100 \
@@ -77,6 +100,26 @@ jobs:
           fi
           for attempt in $(seq 1 30); do
             if ready; then
+              if ! test "$(docker inspect -f '{{.Config.Image}}' tesis-r4-api)" = 'IMAGE_PLACEHOLDER' || ! docker exec tesis-r4-api node -e '
+                const { createHmac } = require("node:crypto");
+                (async () => {
+                  const base = "http://127.0.0.1:3100";
+                  const page = await fetch(base + "/peru-activa", {signal: AbortSignal.timeout(5000)});
+                  if (!page.ok) throw Error("web unavailable");
+                  const asset = (await page.text()).match(/src="([^"]+\.js)"/)?.[1];
+                  if (!asset || !(await fetch(new URL(asset, base), {signal: AbortSignal.timeout(5000)})).ok) throw Error("web asset unavailable");
+                  const timestamp = String(Math.floor(Date.now()/1000));
+                  const signature = createHmac("sha256", process.env.PRODUCTION_COORDINATION_SECRET).update(timestamp+"\n").digest("hex");
+                  const response = await fetch(new URL("/production/assignments/contract-smoke-absent/contract-smoke-absent", process.env.PRODUCTION_COORDINATION_URL), {
+                    headers: {"x-r6-timestamp":timestamp,"x-r6-signature":"sha256="+signature},signal:AbortSignal.timeout(5000)
+                  });
+                  if (response.status !== 404 || (await response.json()).error !== "not_found") throw Error("signed coordination probe failed");
+                  console.log("Tesis web asset and signed coordination probe: OK");
+                })().catch(e => { console.error(e.message); process.exit(1) });
+              '; then
+                echo 'R6 end-to-end smoke failed' >&2
+                break
+              fi
               rm -f "$api_env"
               echo 'R6 API readiness: OK'
               exit 0
@@ -89,7 +132,7 @@ jobs:
           echo 'Previous API image restored after failed readiness' >&2
           exit 1
           SCRIPT
-          sed -i "s|IMAGE_PLACEHOLDER|$IMAGE|g" /tmp/deploy-r6-api.sh
+          sed -i "s|IMAGE_PLACEHOLDER|$IMAGE|g; s|SHA_PLACEHOLDER|$RELEASE_SHA|g" /tmp/deploy-r6-api.sh
           encoded="$(base64 -w0 /tmp/deploy-r6-api.sh)"
           jq -n --arg command "printf %s '$encoded' | base64 -d | bash" \
             '{commands:[$command]}' > /tmp/r6-ssm-parameters.json
@@ -109,4 +152,4 @@ jobs:
           test "$status" = Success
           aws ssm get-command-invocation --command-id "$command_id" \
             --instance-id i-00ce35091a53ee070 --query StandardOutputContent --output text
-          echo "Deployed thesis SHA: $GITHUB_SHA"
+          echo "Deployed thesis SHA: $RELEASE_SHA"

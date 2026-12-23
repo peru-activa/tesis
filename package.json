@@ -47,7 +47,7 @@
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1",
     "swagger-ui-express": "^5.0.1",
-    "zod": "4.1.11"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@pdfme/pdf-lib": "6.2.8",

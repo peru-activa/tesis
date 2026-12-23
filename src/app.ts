@@ -1,3 +1,4 @@
+import { productionListResponseSchema, productionProgressResponseSchema } from './infrastructure/production-contracts.js';
 import { DeliveryPlanningService } from './application/delivery-planning.js';
 import type { DeliveryPolicy } from './domain/delivery-estimate.js';
 import { RECOMMENDATION_VERSION } from './domain/contracts.js';
@@ -887,7 +888,7 @@ export function createApp(options: AppOptions = {}): express.Express {
       if (!productionWhatsApp) { response.status(503).json({ ok: false, error: 'coordination_unconfigured' }); return; }
       const coordination = await Promise.all(order.assignment.allocations.map((item) =>
         productionWhatsApp.status(order.id, item.workshopId)));
-      response.json({ ok: true, coordination });
+      response.json({ ok: true, ...productionListResponseSchema.parse({ coordination }) });
     });
   });
 
@@ -901,7 +902,7 @@ export function createApp(options: AppOptions = {}): express.Express {
       }
       if (!productionWhatsApp) { response.status(503).json({ ok: false, error: 'coordination_unconfigured' }); return; }
       const coordination = await productionWhatsApp.progress(order.id, request.params.workshopId);
-      response.json({ ok: true, coordination });
+      response.json({ ok: true, ...productionProgressResponseSchema.parse({ coordination }) });
     });
   });
 

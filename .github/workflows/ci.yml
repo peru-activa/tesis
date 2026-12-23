@@ -18,5 +18,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: node scripts/check-production-contract.mjs
       - run: npm ci
       - run: npm run verify

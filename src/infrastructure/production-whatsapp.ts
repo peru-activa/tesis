@@ -1,18 +1,11 @@
 import { requireOperationalRecord } from '../domain/preview-scope.js';
-import { createHmac } from 'node:crypto';
+import { assignmentPath, type ProductionStatus } from './production-contracts.js';
+import { requestProduction } from './production-transport.js';
 import type { WorkshopNotification } from '../domain/workshop-notifications.js';
 import type { PortalOrder } from '../domain/orders.js';
 import type { QuotationRequest } from '../domain/quotation-requests.js';
 
-export interface ProductionStatus {
-  orderId: string;
-  workshopId: string;
-  state: string;
-  effects: Array<{ phase: string; ordinal: number; state: string; provider_receipt_id: string | null; error: string | null }>;
-  lastError: string | null;
-  consultedAt?: string;
-  responseDeadline?: string;
-}
+export type { ProductionStatus } from './production-contracts.js';
 
 export interface ProductionWhatsApp {
   assign(order: PortalOrder, notification: WorkshopNotification, quotation?: QuotationRequest, recipient?: string, availabilityReference?: string): Promise<ProductionStatus>;
@@ -35,22 +28,7 @@ export class ProductionWhatsAppClient implements ProductionWhatsApp {
   }
 
   private async request(path: string, method: 'GET' | 'POST', input?: unknown): Promise<ProductionStatus | null> {
-    const body = method === 'POST' ? JSON.stringify(input ?? {}) : '';
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    const signature = createHmac('sha256', this.secret).update(`${timestamp}\n${body}`).digest('hex');
-    const response = await this.fetchImpl(new URL(path, this.baseUrl), {
-      method,
-      headers: {
-        'content-type': 'application/json',
-        'x-r6-timestamp': timestamp,
-        'x-r6-signature': `sha256=${signature}`,
-      },
-      ...(method === 'POST' ? { body } : {}),
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`production_whatsapp_${response.status}`);
-    return response.json() as Promise<ProductionStatus>;
+    return requestProduction(this.baseUrl, this.secret, this.fetchImpl, path, method, input);
   }
 
   async assign(order: PortalOrder, notification: WorkshopNotification, quotation?: QuotationRequest, recipient?: string, availabilityReference?: string): Promise<ProductionStatus> {
@@ -121,17 +99,17 @@ export class ProductionWhatsAppClient implements ProductionWhatsApp {
   }
 
   async expire(orderId: string, workshopId: string): Promise<ProductionStatus> {
-    const result = await this.request(`/production/assignments/${encodeURIComponent(orderId)}/${encodeURIComponent(workshopId)}/expire`, 'POST');
+    const result = await this.request(assignmentPath(orderId, workshopId, 'expire'), 'POST');
     if (!result) throw new Error('availability_missing');
     return result;
   }
 
   status(orderId: string, workshopId: string): Promise<ProductionStatus | null> {
-    return this.request(`/production/assignments/${encodeURIComponent(orderId)}/${encodeURIComponent(workshopId)}`, 'GET');
+    return this.request(assignmentPath(orderId, workshopId), 'GET');
   }
 
   async progress(orderId: string, workshopId: string): Promise<ProductionStatus> {
-    const result = await this.request(`/production/assignments/${encodeURIComponent(orderId)}/${encodeURIComponent(workshopId)}/progress`, 'POST');
+    const result = await this.request(assignmentPath(orderId, workshopId, 'progress'), 'POST');
     if (!result) throw new Error('production_assignment_missing');
     return result;
   }
